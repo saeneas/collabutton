@@ -7,11 +7,12 @@ const MAX_PARTICIPANTS = 10;
 const HOME_PAGE = path.join(__dirname, 'public', 'index.html');
 const ID_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
 
-const participants = new Set();
+// Ids of browsers whose toggle is currently on.
+const active = new Set();
 const subscribers = new Set();
 
 function snapshot() {
-  return { count: participants.size, max: MAX_PARTICIPANTS };
+  return { count: active.size, max: MAX_PARTICIPANTS };
 }
 
 function broadcast() {
@@ -50,7 +51,7 @@ function readJson(req) {
   });
 }
 
-function serveEvents(req, res) {
+function serveEvents(req, res, id) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
@@ -65,10 +66,12 @@ function serveEvents(req, res) {
   req.on('close', () => {
     clearInterval(heartbeat);
     subscribers.delete(res);
+    // A browser that closes or loses connection stops toggling.
+    if (id && active.delete(id)) broadcast();
   });
 }
 
-async function handlePress(req, res) {
+async function handleToggle(req, res) {
   let body;
   try {
     body = await readJson(req);
@@ -81,23 +84,23 @@ async function handlePress(req, res) {
     return sendJson(res, 400, { error: 'Invalid participant id' });
   }
 
-  // A browser that already pressed gets the current state without a second count.
-  if (participants.has(id)) {
-    return sendJson(res, 200, snapshot());
+  const on = body.on === true;
+  if (on && !active.has(id)) {
+    // Toggling on stops once the participant limit is reached.
+    if (active.size >= MAX_PARTICIPANTS) {
+      return sendJson(res, 409, { ...snapshot(), on: false });
+    }
+    active.add(id);
+    broadcast();
+  } else if (!on && active.delete(id)) {
+    broadcast();
   }
 
-  // The circle stops counting once the participant limit is reached.
-  if (participants.size >= MAX_PARTICIPANTS) {
-    return sendJson(res, 409, snapshot());
-  }
-
-  participants.add(id);
-  broadcast();
-  sendJson(res, 200, snapshot());
+  sendJson(res, 200, { ...snapshot(), on: active.has(id) });
 }
 
 const server = http.createServer((req, res) => {
-  const { pathname } = new URL(req.url, 'http://localhost');
+  const { pathname, searchParams } = new URL(req.url, 'http://localhost');
 
   if (req.method === 'GET' && pathname === '/') {
     fs.readFile(HOME_PAGE, (err, html) => {
@@ -109,9 +112,10 @@ const server = http.createServer((req, res) => {
       res.end(html);
     });
   } else if (req.method === 'GET' && pathname === '/events') {
-    serveEvents(req, res);
-  } else if (req.method === 'POST' && pathname === '/press') {
-    handlePress(req, res).catch(() => sendJson(res, 500, { error: 'Server error' }));
+    const id = searchParams.get('id');
+    serveEvents(req, res, id && ID_PATTERN.test(id) ? id : null);
+  } else if (req.method === 'POST' && pathname === '/toggle') {
+    handleToggle(req, res).catch(() => sendJson(res, 500, { error: 'Server error' }));
   } else {
     res.writeHead(404);
     res.end('Not found');
