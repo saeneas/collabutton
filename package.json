@@ -1,0 +1,13 @@
+{
+  "name": "square-circle",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-time square that fills as participants press a circle",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Square and Circle</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #ffffff;
+    }
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    svg {
+      width: min(90vw, 80vh);
+      height: auto;
+    }
+    #square {
+      fill: #111111;
+      fill-opacity: 0;
+      stroke: #111111;
+      stroke-width: 4;
+      transition: fill-opacity 0.6s ease;
+    }
+    #circle {
+      fill: #1f5fd6;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: fill 0.3s ease;
+    }
+    #circle.disabled {
+      fill: #c4c9d1;
+      cursor: default;
+    }
+  </style>
+</head>
+<body>
+  <svg id="stage" viewBox="0 0 400 440" role="img" aria-label="Square and circle">
+    <rect id="square" x="50" y="30" width="300" height="300"></rect>
+    <circle id="circle" cx="200" cy="385" r="40"></circle>
+  </svg>
+
+  <script>
+    (function () {
+      const square = document.getElementById('square');
+      const circle = document.getElementById('circle');
+
+      let lastState = { count: 0, max: 10 };
+      let pressed = false;
+      let participantId = null;
+
+      try {
+        pressed = localStorage.getItem('pressed') === '1';
+        participantId = localStorage.getItem('participantId');
+        if (!participantId) {
+          participantId = (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+          localStorage.setItem('participantId', participantId);
+        }
+      } catch (err) {
+        // Storage can be blocked. The server still enforces the limit.
+        participantId = participantId || (Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+      }
+
+      function isLocked() {
+        return lastState.count >= lastState.max;
+      }
+
+      function render(state) {
+        lastState = state;
+        square.style.fillOpacity = Math.min(state.count / state.max, 1);
+        circle.classList.toggle('disabled', pressed || isLocked());
+      }
+
+      function connect() {
+        const source = new EventSource('/events');
+        source.onmessage = function (event) {
+          render(JSON.parse(event.data));
+        };
+      }
+
+      circle.addEventListener('click', async function () {
+        if (pressed || isLocked()) return;
+
+        pressed = true;
+        circle.classList.add('disabled');
+
+        try {
+          const response = await fetch('/press', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: participantId })
+          });
+          const state = await response.json();
+          render(state);
+          try { localStorage.setItem('pressed', '1'); } catch (err) {}
+        } catch (err) {
+          pressed = false;
+          render(lastState);
+        }
+      });
+
+      render(lastState);
+      connect();
+    })();
+  </script>
+</body>
+</html>
